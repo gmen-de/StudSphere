@@ -49,12 +49,75 @@ function fetchBricklinkMinifigIdFromMoykubik(string $figNum): ?string
     return null;
 }
 
+/** Rebrickable requests this install may make per rolling hour. */
+const REBRICKABLE_API_HOURLY_LIMIT = 60;
+const REBRICKABLE_API_CALLS_SETTING = 'rebrickable_api_calls';
+
+/** Thrown instead of making a request once the hourly budget is used up. */
+class RebrickableRateLimitException extends RuntimeException
+{
+}
+
+/**
+ * Reserves one request in the rolling-hour budget, or throws
+ * RebrickableRateLimitException with the wait time. The request timestamps
+ * of the last hour (at most REBRICKABLE_API_HOURLY_LIMIT of them) live in one
+ * app_settings row, read under a row lock so parallel PHP requests — the
+ * sorter API, the setup ticks, a user click — can't all pass at once.
+ * Every attempt counts, failed ones too: Rebrickable's own throttling does
+ * not care whether the call worked. No schema change, so it runs on the
+ * shared hosting without any setup step.
+ */
+function claimRebrickableApiSlot(): void
+{
+    $pdo = getPDO();
+    $pdo->prepare('INSERT IGNORE INTO app_settings (setting_key, setting_value) VALUES (?, ?)')
+        ->execute([REBRICKABLE_API_CALLS_SETTING, '[]']);
+
+    // A caller already inside a transaction keeps it (and so the row lock).
+    $ownsTransaction = !$pdo->inTransaction();
+    if ($ownsTransaction) {
+        $pdo->beginTransaction();
+    }
+    try {
+        $stmt = $pdo->prepare('SELECT setting_value FROM app_settings WHERE setting_key = ? FOR UPDATE');
+        $stmt->execute([REBRICKABLE_API_CALLS_SETTING]);
+        $decoded = json_decode((string) $stmt->fetchColumn(), true);
+
+        $now = time();
+        $recent = array_values(array_filter(
+            is_array($decoded) ? $decoded : [],
+            fn ($t) => is_int($t) && $t > $now - 3600
+        ));
+        if (count($recent) >= REBRICKABLE_API_HOURLY_LIMIT) {
+            $waitMinutes = max(1, (int) ceil((min($recent) + 3600 - $now) / 60));
+            throw new RebrickableRateLimitException(
+                'Rebrickable-Limit erreicht (' . REBRICKABLE_API_HOURLY_LIMIT . ' Anfragen pro Stunde). '
+                . 'Nächste Anfrage in etwa ' . $waitMinutes . ' Min. möglich.'
+            );
+        }
+        $recent[] = $now;
+        $pdo->prepare('UPDATE app_settings SET setting_value = ?, updated_at = CURRENT_TIMESTAMP WHERE setting_key = ?')
+            ->execute([json_encode($recent), REBRICKABLE_API_CALLS_SETTING]);
+        if ($ownsTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($ownsTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
 function callRebrickableApi(string $path): array
 {
     $apiKey = trim((string) getAppSetting('rebrickable_api_key'));
     if ($apiKey === '') {
         throw new RuntimeException('Rebrickable-API-Key ist nicht konfiguriert. Legen Sie ihn in den Anwendungseinstellungen fest.');
     }
+
+    claimRebrickableApiSlot();
 
     $apiUrl = trim((string) getAppSetting('rebrickable_api_url'));
     if ($apiUrl === '') {
