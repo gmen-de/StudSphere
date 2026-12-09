@@ -913,6 +913,7 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
         // reason: filled in client-side on every poll.
         'ldrawCurrent' => t('ldraw_set_render_current'),
         'ldrawWaiting' => t('ldraw_set_render_waiting'),
+        'ldrawRateLimited' => t('ldraw_rate_limited'),
         'addIcon' => getActionIcon('add'),
         'newChildLabel' => t('locations_tree_new_child_label'),
         'addModalHeading' => t('location_add_modal_heading'),
@@ -1299,6 +1300,9 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     if (item.thumbnail_unverified) {
       thumb.className += ' location-detail-card-thumb-unverified';
       thumb.title = texts.thumbnailUnverifiedTitle;
+    }
+    if (item.ldraw_key) {
+      thumb.setAttribute('data-ldraw-key', item.ldraw_key);
     }
     thumb.innerHTML = item.thumbnail ? ('<img src="' + item.thumbnail + '" alt="">') : texts.brickIcon;
     card.appendChild(thumb);
@@ -2478,6 +2482,70 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     return bar;
   }
 
+  function ldrawStatusText(s) {
+    if (s.currentPart) {
+      return texts.ldrawCurrent.replace('{part}', s.currentPart).replace('{count}', s.queueDepth);
+    }
+    if (s.waitSeconds > 0) {
+      return texts.ldrawRateLimited.replace('{minutes}', Math.max(1, Math.ceil(s.waitSeconds / 60)));
+    }
+    return texts.ldrawWaiting;
+  }
+
+  function startLdrawStatusPolling(statusEl, initial, token) {
+    var pending = (initial.pending || []).slice();
+    statusEl.textContent = ldrawStatusText(initial);
+
+    function stop() {
+      if (statusEl.parentNode) {
+        statusEl.parentNode.removeChild(statusEl);
+      }
+    }
+
+    function poll(delayMs) {
+      window.setTimeout(function() {
+        // The user has opened another location (or the view was rebuilt).
+        if (token !== loadToken || !document.body.contains(statusEl)) {
+          return;
+        }
+        var formData = new FormData();
+        formData.set('action', 'location_ldraw_status');
+        formData.set('keys', JSON.stringify(pending));
+        fetch('?', { method: 'POST', body: formData, credentials: 'same-origin' })
+          .then(function(r) { return r.json(); })
+          .then(function(res) {
+            if (token !== loadToken || !res || res.error) {
+              poll(10000);
+              return;
+            }
+            var settled = res.settled || {};
+            Object.keys(settled).forEach(function(key) {
+              var path = settled[key];
+              if (path) {
+                contentEl.querySelectorAll('[data-ldraw-key="' + key + '"]').forEach(function(thumbEl) {
+                  thumbEl.innerHTML = '<img src="' + path + '" alt="">';
+                  thumbEl.classList.remove('location-detail-card-thumb-unverified');
+                  thumbEl.removeAttribute('title');
+                });
+              }
+            });
+            pending = pending.filter(function(key) { return !Object.prototype.hasOwnProperty.call(settled, key); });
+            if (pending.length === 0) {
+              stop();
+              return;
+            }
+            statusEl.textContent = ldrawStatusText(res);
+            // A render takes a minute or more, so there is no point in a
+            // fast poll; slower still while waiting for the Rebrickable limit.
+            poll(res.waitSeconds > 0 ? 20000 : 4000);
+          })
+          .catch(function() { poll(10000); });
+      }, delayMs);
+    }
+
+    poll(4000);
+  }
+
   function renderContent(id, name, data) {
     contentEl.innerHTML = '';
     allSelectableItems = [];
@@ -2524,26 +2592,13 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     if (data.ldraw && data.ldraw.missingCount > 0) {
       var status = document.createElement('p');
       status.className = 'hint location-ldraw-status';
-      if (data.ldraw.currentPart) {
-        status.textContent = texts.ldrawCurrent
-          .replace('{part}', data.ldraw.currentPart)
-          .replace('{count}', data.ldraw.queueDepth);
-      } else {
-        status.textContent = texts.ldrawWaiting;
-      }
       scroll.appendChild(status);
       // Missing color-correct images (see getMissingLdrawRenderPairs() in
       // src/ldraw.php) were already enqueued server-side by this same
-      // request — just keep polling the same content until none are left,
-      // same ~1s pacing the set-detail page's render overlay uses. Guarded
-      // by loadToken so a poll for a location the user has since navigated
-      // away from never overwrites what's currently shown.
-      var myToken = loadToken;
-      window.setTimeout(function() {
-        if (myToken === loadToken) {
-          loadContent(id, name);
-        }
-      }, 1000);
+      // request. Nothing is reloaded from here on: a light status poll only
+      // updates this line and swaps in each thumbnail as its render
+      // finishes, so the page neither flickers nor jumps back to the top.
+      startLdrawStatusPolling(status, data.ldraw, loadToken);
     }
 
     // Decided once for the whole location view (not per category — see

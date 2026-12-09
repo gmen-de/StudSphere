@@ -724,11 +724,73 @@ function getLdrawQueueStatus(PDO $pdo): array
     ];
 }
 
+/**
+ * What the location explorer's polling needs, and nothing more: which of the
+ * still-pending "partId:rebrickableColorId" keys are settled by now (with
+ * their image path, or null for a "can't be rendered" marker), plus the
+ * worker status line. Read-only — enqueueing happened once when the location
+ * was opened, so polling never touches the queue and the page never has to
+ * be reloaded to learn the outcome.
+ *
+ * @param string[] $keys "partId:colorId"
+ * @return array{settled: array<string, ?string>, currentPart: ?string, queueDepth: int, waitSeconds: int}
+ */
+function getLdrawPendingStatus(PDO $pdo, array $keys): array
+{
+    $pairs = [];
+    foreach (array_slice($keys, 0, 2000) as $key) {
+        if (preg_match('/^(\d+):(\d+)$/', (string) $key, $m)) {
+            $pairs[$key] = [(int) $m[1], (int) $m[2]];
+        }
+    }
+
+    $settled = [];
+    if (!empty($pairs)) {
+        $placeholders = implode(',', array_fill(0, count($pairs), '(?,?)'));
+        $params = [];
+        foreach ($pairs as [$partId, $colorId]) {
+            $params[] = $partId;
+            $params[] = $colorId;
+        }
+        $stmt = $pdo->prepare("SELECT part_id, color_id, local_image_path FROM part_color_images WHERE angle = 'home' AND (part_id, color_id) IN ($placeholders)");
+        $stmt->execute($params);
+        foreach ($stmt->fetchAll() as $row) {
+            $settled[$row['part_id'] . ':' . $row['color_id']] = $row['local_image_path'];
+        }
+    }
+
+    $queueStatus = getLdrawQueueStatus($pdo);
+
+    // Only worth telling about the Rebrickable limit when something in the
+    // queue actually needs an API call to get going.
+    $waitSeconds = 0;
+    $limitWait = getRebrickableApiWaitSeconds();
+    if ($limitWait > 0) {
+        $needsApi = $pdo->query(
+            "SELECT 1 FROM ldraw_render_queue q INNER JOIN parts p ON p.id = q.part_id
+             WHERE q.status = 'pending' AND p.ldraw_id IS NULL LIMIT 1"
+        )->fetchColumn();
+        $waitSeconds = $needsApi !== false ? $limitWait : 0;
+    }
+
+    return [
+        'settled' => (object) $settled,
+        'currentPart' => $queueStatus['currentPart'],
+        'queueDepth' => $queueStatus['queueDepth'],
+        'waitSeconds' => $waitSeconds,
+    ];
+}
+
 // A hanging render (killed by LDRAW_RENDER_EXEC_TIMEOUT_SECONDS) is sent to
 // the back of the queue and retried rather than given up on immediately —
 // but not forever, so one genuinely-broken part can't tie up the single
 // worker indefinitely across repeated attempts.
 const LDRAW_RENDER_MAX_ATTEMPTS = 5;
+
+// Longest single sleep of a worker waiting for the hourly Rebrickable budget
+// to free up (see runLdrawRenderWorkerOnce()) — it sleeps until the limit is
+// over, just never more than this at a time so it still notices new work.
+const LDRAW_RATE_LIMIT_MAX_NAP_SECONDS = 60;
 
 /**
  * Resolves the one thing the queue itself doesn't carry: which LDraw part
@@ -784,13 +846,27 @@ function resolveLdrawRenderTarget(PDO $pdo, int $partId, string $partNum, int $c
  */
 function runLdrawRenderWorkerOnce(PDO $pdo): bool
 {
+    // While the hourly Rebrickable budget is used up, only claim rows that
+    // don't need the API at all (their part's ldraw_id is already cached) —
+    // the others stay untouched in the queue, no attempt burnt, until a slot
+    // frees up.
+    $rateLimitWait = getRebrickableApiWaitSeconds();
+    $cachedOnly = $rateLimitWait > 0
+        ? ' AND part_id IN (SELECT id FROM parts WHERE ldraw_id IS NOT NULL)'
+        : '';
+
     $pdo->beginTransaction();
     $row = $pdo->query(
         "SELECT id, part_id, color_id, angle, attempts FROM ldraw_render_queue
-         WHERE status = 'pending' ORDER BY created_at ASC LIMIT 1 FOR UPDATE"
+         WHERE status = 'pending'$cachedOnly ORDER BY created_at ASC LIMIT 1 FOR UPDATE"
     )->fetch();
     if (!$row) {
         $pdo->rollBack();
+        if ($rateLimitWait > 0) {
+            // Sleep until a request is allowed again, in naps so rows that
+            // need no API call (queued meanwhile) aren't left waiting an hour.
+            sleep(min($rateLimitWait, LDRAW_RATE_LIMIT_MAX_NAP_SECONDS));
+        }
         return false;
     }
     $pdo->prepare("UPDATE ldraw_render_queue SET status = 'rendering', started_at = NOW() WHERE id = ?")
@@ -833,13 +909,35 @@ function runLdrawRenderWorkerOnce(PDO $pdo): bool
         $relativePath = getImageRelativePath('part_color_images', $shard, $filename);
 
         $renderResult = renderLdrawPartImage($target['ldrawId'], $target['ldrawColorCode'], $absolutePath, $row['angle']);
+    } catch (RebrickableRateLimitException $e) {
+        // The hourly Rebrickable budget is used up: not a fault of this part,
+        // so back of the queue with the attempts count untouched, and the
+        // worker waits instead of crashing — a crash made systemd restart it
+        // every second, each time claiming and requeueing the same rows.
+        $requeueStmt->execute([(int) $row['attempts'], $row['id']]);
+        sleep(min($e->retryAfterSeconds, LDRAW_RATE_LIMIT_MAX_NAP_SECONDS));
+        return false;
+    } catch (PDOException $e) {
+        // A database failure stays fatal on purpose (see bin/ldraw_render_worker.php).
+        $requeueStmt->execute([(int) $row['attempts'] + 1, $row['id']]);
+        throw $e;
     } catch (Throwable $e) {
         // A Rebrickable API hiccup during resolveLdrawRenderTarget() (network
         // blip, transient 5xx) is not a verdict on the part — send it to the
         // back of the queue like a render timeout, rather than leaving the
-        // row stuck in 'rendering' forever or wrongly blacklisting it.
-        $requeueStmt->execute([(int) $row['attempts'] + 1, $row['id']]);
-        throw $e;
+        // row stuck in 'rendering' forever or wrongly blacklisting it. Only
+        // given up on after LDRAW_RENDER_MAX_ATTEMPTS, and the worker keeps
+        // running: before, it exited on every such error, so the attempt
+        // limit was never reached and the same rows were retried endlessly.
+        $attempts = (int) $row['attempts'] + 1;
+        if ($attempts >= LDRAW_RENDER_MAX_ATTEMPTS) {
+            $upsertStmt->execute([$row['part_id'], $row['color_id'], $row['angle'], null]);
+            $deleteStmt->execute([$row['id']]);
+        } else {
+            $requeueStmt->execute([$attempts, $row['id']]);
+        }
+        fwrite(STDERR, 'ldraw_render_worker: ' . $e->getMessage() . "\n");
+        return true;
     }
 
     if ($renderResult === true) {

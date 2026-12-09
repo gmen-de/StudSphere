@@ -56,6 +56,27 @@ const REBRICKABLE_API_CALLS_SETTING = 'rebrickable_api_calls';
 /** Thrown instead of making a request once the hourly budget is used up. */
 class RebrickableRateLimitException extends RuntimeException
 {
+    /** Seconds until the oldest request leaves the hour window and a slot is free. */
+    public int $retryAfterSeconds = 60;
+}
+
+/**
+ * Seconds until the next Rebrickable request is allowed, 0 when one is free
+ * right now. A plain read without the row lock claimRebrickableApiSlot() takes:
+ * good enough for deciding whether to wait or to show a hint.
+ */
+function getRebrickableApiWaitSeconds(): int
+{
+    $decoded = json_decode((string) getAppSetting(REBRICKABLE_API_CALLS_SETTING, '[]'), true);
+    $now = time();
+    $recent = array_values(array_filter(
+        is_array($decoded) ? $decoded : [],
+        fn ($t) => is_int($t) && $t > $now - 3600
+    ));
+    if (count($recent) < REBRICKABLE_API_HOURLY_LIMIT) {
+        return 0;
+    }
+    return max(1, min($recent) + 3600 - $now);
 }
 
 /**
@@ -90,11 +111,13 @@ function claimRebrickableApiSlot(): void
             fn ($t) => is_int($t) && $t > $now - 3600
         ));
         if (count($recent) >= REBRICKABLE_API_HOURLY_LIMIT) {
-            $waitMinutes = max(1, (int) ceil((min($recent) + 3600 - $now) / 60));
-            throw new RebrickableRateLimitException(
+            $waitSeconds = max(1, min($recent) + 3600 - $now);
+            $exception = new RebrickableRateLimitException(
                 'Rebrickable-Limit erreicht (' . REBRICKABLE_API_HOURLY_LIMIT . ' Anfragen pro Stunde). '
-                . 'Nächste Anfrage in etwa ' . $waitMinutes . ' Min. möglich.'
+                . 'Nächste Anfrage in etwa ' . (int) ceil($waitSeconds / 60) . ' Min. möglich.'
             );
+            $exception->retryAfterSeconds = $waitSeconds;
+            throw $exception;
         }
         $recent[] = $now;
         $pdo->prepare('UPDATE app_settings SET setting_value = ?, updated_at = CURRENT_TIMESTAMP WHERE setting_key = ?')

@@ -95,6 +95,7 @@ return [
     'ldraw_set_render_skip' => 'Überspringen',
     'ldraw_set_render_current' => 'Aktuell: {part} · noch {count} weitere in der Warteschlange',
     'ldraw_set_render_waiting' => 'Wird in die Warteschlange eingereiht …',
+    'ldraw_rate_limited' => 'Wartet auf das Rebrickable-Limit – weiter in etwa {minutes} Min.',
     'ldraw_stage_probe' => 'Prüfe LDraw-Bibliothek …',
     'ldraw_stage_download' => 'Lade LDraw-Bibliothek herunter …',
     'ldraw_stage_extract' => 'Entpacke LDraw-Bibliothek …',

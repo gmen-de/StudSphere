@@ -335,6 +335,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ldraw
     exit;
 }
 
+// The location explorer's light status poll (see location_content's 'ldraw'
+// block): given the still-pending "partId:colorId" keys, returns which are
+// settled by now plus the worker line. Read-only — nothing is enqueued here —
+// so the explorer can patch thumbnails in place instead of reloading the page.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'location_ldraw_status') {
+    header('Content-Type: application/json');
+    try {
+        $keys = json_decode((string) ($_POST['keys'] ?? '[]'), true);
+        echo json_encode(getLdrawPendingStatus($pdo, is_array($keys) ? $keys : []), JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // Catalog set_detail's "Bauteile auf Pickliste setzen" dialog polls this
 // right after creating a pick list (renderCreatePickListFromSetModal(),
 // src/pick_lists.php) — same tick shape as ldraw_set_render_tick above, just
@@ -825,8 +841,12 @@ if (isset($_GET['action']) && $_GET['action'] === 'location_content') {
         $queueStatus = getLdrawQueueStatus($pdo);
         $ldrawStatus = [
             'missingCount' => count($missingLdrawPairs),
+            // The explorer polls these (action=location_ldraw_status) instead of
+            // reloading the whole location, and patches the thumbnails in place.
+            'pending' => array_map(fn (array $p): string => $p['part_id'] . ':' . $p['color_id'], $missingLdrawPairs),
             'currentPart' => $queueStatus['currentPart'],
             'queueDepth' => $queueStatus['queueDepth'],
+            'waitSeconds' => getLdrawPendingStatus($pdo, [])['waitSeconds'],
         ];
     }
 
@@ -923,6 +943,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'location_content') {
             } else {
                 $part['bricklink_unit_price'] = null;
             }
+            // Marks the card for the in-place thumbnail patch once its render is done.
+            $part['ldraw_key'] = $part['ldraw_thumbnail'] === null && $part['rebrickable_color_id'] !== null
+                ? $part['part_id'] . ':' . $part['rebrickable_color_id']
+                : null;
             unset($part['ldraw_thumbnail'], $part['rebrickable_color_id']);
         }
         unset($part);

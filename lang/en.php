@@ -95,6 +95,7 @@ return [
     'ldraw_set_render_skip' => 'Skip',
     'ldraw_set_render_current' => 'Currently: {part} · {count} more queued after this',
     'ldraw_set_render_waiting' => 'Waiting in queue …',
+    'ldraw_rate_limited' => 'Waiting for the Rebrickable limit – continues in about {minutes} min.',
     'ldraw_stage_probe' => 'Checking LDraw library …',
     'ldraw_stage_download' => 'Downloading LDraw library …',
     'ldraw_stage_extract' => 'Extracting LDraw library …',
