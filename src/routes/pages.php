@@ -2672,13 +2672,19 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       quantityInput.type = 'number';
       quantityInput.min = '0';
       quantityInput.value = String(item.quantity);
-      quantityInput.style.width = '5rem';
+      quantityInput.style.cssText = 'width:4.5rem;display:inline-block;';
+      quantityCell.style.whiteSpace = 'nowrap';
       quantityCell.appendChild(quantityInput);
-      // What was actually counted may differ from what the bag says.
-      var quantityHint = document.createElement('div');
-      quantityHint.className = 'hint';
-      quantityHint.textContent = texts.zipPutawayInBag.replace('{count}', item.quantity);
-      quantityCell.appendChild(quantityHint);
+      // What was actually counted may differ from what the bag says: the
+      // bag's own number sits next to it, read-only (never above 999).
+      quantityCell.appendChild(document.createTextNode(' / '));
+      var bagQuantity = document.createElement('input');
+      bagQuantity.type = 'number';
+      bagQuantity.value = String(item.quantity);
+      bagQuantity.disabled = true;
+      bagQuantity.title = texts.zipPutawayInBag.replace('{count}', item.quantity);
+      bagQuantity.style.cssText = 'width:4.5rem;display:inline-block;';
+      quantityCell.appendChild(bagQuantity);
       tr.appendChild(quantityCell);
       check.checked = select.value !== '';
       selects.push({ item: item, select: select, quantityInput: quantityInput, check: check });
