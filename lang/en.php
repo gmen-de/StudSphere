@@ -342,7 +342,7 @@ return [
     'zip_putaway_new_part' => 'Not in stock yet',
     'zip_putaway_empty' => 'The bag is empty.',
     'zip_putaway_apply' => 'Put away selected',
-    'zip_putaway_summary' => '{selected} of {total} rows have a location, total value {value}',
+    'zip_putaway_summary' => '{selected} of {total} rows will be put away, value {value}',
     'zip_putaway_none_selected' => 'Choose a location for at least one part first.',
     'zip_putaway_failed' => 'Putting away failed: {message}',
     'update_title' => 'Updates',

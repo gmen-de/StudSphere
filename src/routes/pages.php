@@ -2587,7 +2587,6 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
 
     var tbody = document.createElement('tbody');
     var selects = [];
-    var totalValue = 0;
     var currency = '';
     data.items.forEach(function(item) {
       var tr = document.createElement('tr');
@@ -2651,10 +2650,20 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
         locationCell.appendChild(newHint);
       }
       tr.appendChild(locationCell);
-      selects.push({ item: item, select: select });
+      selects.push({ item: item, select: select, quantityInput: quantityInput });
 
       var quantityCell = document.createElement('td');
-      quantityCell.textContent = item.quantity;
+      var quantityInput = document.createElement('input');
+      quantityInput.type = 'number';
+      quantityInput.min = '0';
+      quantityInput.max = String(item.quantity);
+      quantityInput.value = String(item.quantity);
+      quantityInput.style.width = '5rem';
+      quantityCell.appendChild(quantityInput);
+      var quantityMax = document.createElement('span');
+      quantityMax.className = 'hint';
+      quantityMax.textContent = ' / ' + item.quantity;
+      quantityCell.appendChild(quantityMax);
       tr.appendChild(quantityCell);
 
       var priceCell = document.createElement('td');
@@ -2662,7 +2671,6 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       tr.appendChild(priceCell);
 
       if (item.total_value !== null) {
-        totalValue += item.total_value;
         currency = item.currency;
       }
       tbody.appendChild(tr);
@@ -2670,28 +2678,49 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     table.appendChild(tbody);
     zipPutawayBody.appendChild(table);
 
-    function updateSummary() {
-      var chosen = selects.filter(function(s) { return s.select.value !== ''; }).length;
-      zipPutawaySummary.textContent = texts.zipPutawaySummary
-        .replace('{selected}', chosen)
-        .replace('{total}', selects.length)
-        .replace('{value}', totalValue > 0 ? totalValue.toFixed(2).replace('.', ',') + ' ' + currency : '–');
-      zipPutawayApply.disabled = chosen === 0;
+    // The amount to put away, kept between 0 and what the bag holds.
+    function rowQuantity(s) {
+      var q = parseInt(s.quantityInput.value, 10);
+      if (isNaN(q) || q < 0) {
+        return 0;
+      }
+      return Math.min(q, s.item.quantity);
     }
-    selects.forEach(function(s) { s.select.addEventListener('change', updateSummary); });
+
+    function activeRows() {
+      return selects.filter(function(s) { return s.select.value !== '' && rowQuantity(s) > 0; });
+    }
+
+    function updateSummary() {
+      var rows = activeRows();
+      var value = 0;
+      rows.forEach(function(s) {
+        if (s.item.total_value !== null) {
+          value += s.item.total_value / s.item.quantity * rowQuantity(s);
+        }
+      });
+      zipPutawaySummary.textContent = texts.zipPutawaySummary
+        .replace('{selected}', rows.length)
+        .replace('{total}', selects.length)
+        .replace('{value}', value > 0 ? value.toFixed(2).replace('.', ',') + ' ' + currency : '–');
+      zipPutawayApply.disabled = rows.length === 0;
+    }
+    selects.forEach(function(s) {
+      s.select.addEventListener('change', updateSummary);
+      s.quantityInput.addEventListener('input', updateSummary);
+    });
     updateSummary();
 
     zipPutawayApply.onclick = function() {
-      var assignments = selects
-        .filter(function(s) { return s.select.value !== ''; })
-        .map(function(s) {
-          return {
-            part_id: s.item.part_id,
-            color_id: s.item.color_id,
-            condition_type: s.item.condition_type,
-            location_id: parseInt(s.select.value, 10)
-          };
-        });
+      var assignments = activeRows().map(function(s) {
+        return {
+          part_id: s.item.part_id,
+          color_id: s.item.color_id,
+          condition_type: s.item.condition_type,
+          location_id: parseInt(s.select.value, 10),
+          quantity: rowQuantity(s)
+        };
+      });
       if (!assignments.length) {
         zipPutawayMessage.textContent = texts.zipPutawayNoneSelected;
         return;

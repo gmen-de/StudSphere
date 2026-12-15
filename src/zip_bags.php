@@ -178,7 +178,8 @@ function getZipBagPutawayData(PDO $pdo, int $bagId, string $locale): array
 
 /**
  * Moves the picked rows out of the bag. Each assignment names the row
- * (part_id, color_id, condition_type) and its target location; a row that no
+ * (part_id, color_id, condition_type), its target location and optionally how
+ * many to move (default and maximum: all of it); a row that no
  * longer exists in the bag, or a target that isn't a regular location, is
  * skipped rather than failing the whole batch.
  *
@@ -202,7 +203,23 @@ function putawayZipBagItems(PDO $pdo, int $bagId, array $assignments, ?int $user
             continue;
         }
         $condition = ($a['condition_type'] ?? '') === 'new' ? 'new' : 'used';
-        moveStorageItem($bagId, $target, (int) ($a['part_id'] ?? 0), (int) ($a['color_id'] ?? 0), $condition, $userId, $note);
+        $partId = (int) ($a['part_id'] ?? 0);
+        $colorId = (int) ($a['color_id'] ?? 0);
+        $row = getStorageItemRow($bagId, $partId, $colorId, $condition);
+        $available = $row !== null ? (int) $row['quantity'] : 0;
+        $quantity = min($available, (int) ($a['quantity'] ?? $available));
+        if ($quantity <= 0) {
+            $skipped++;
+            continue;
+        }
+        if ($quantity === $available) {
+            // Everything: moves the whole row (damaged/spare counts too).
+            moveStorageItem($bagId, $target, $partId, $colorId, $condition, $userId, $note);
+        } else {
+            // Part of it: the rest stays in the bag, as a linked out/in pair.
+            $outId = setStorageItemQuantity($bagId, $partId, $colorId, $condition, $available - $quantity, $userId, null, 'move_out', $note);
+            addStorageStock($target, $partId, $colorId, $condition, $quantity, $userId, 'move_in', $outId, $note);
+        }
         $moved++;
     }
     if ($moved > 0) {

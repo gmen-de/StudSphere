@@ -342,7 +342,7 @@ return [
     'zip_putaway_new_part' => 'Noch nicht im Lager',
     'zip_putaway_empty' => 'Der Beutel ist leer.',
     'zip_putaway_apply' => 'Ausgewählte einlagern',
-    'zip_putaway_summary' => '{selected} von {total} Positionen mit Lagerort, Gesamtwert {value}',
+    'zip_putaway_summary' => '{selected} von {total} Positionen werden eingelagert, Wert {value}',
     'zip_putaway_none_selected' => 'Wähle zuerst für mindestens ein Teil einen Lagerort.',
     'zip_putaway_failed' => 'Einlagern fehlgeschlagen: {message}',
     'update_title' => 'Updates',
