@@ -2650,7 +2650,6 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
         locationCell.appendChild(newHint);
       }
       tr.appendChild(locationCell);
-      selects.push({ item: item, select: select, quantityInput: quantityInput });
 
       var quantityCell = document.createElement('td');
       var quantityInput = document.createElement('input');
@@ -2665,6 +2664,7 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       quantityMax.textContent = ' / ' + item.quantity;
       quantityCell.appendChild(quantityMax);
       tr.appendChild(quantityCell);
+      selects.push({ item: item, select: select, quantityInput: quantityInput });
 
       var priceCell = document.createElement('td');
       priceCell.textContent = item.unit_price || '–';
