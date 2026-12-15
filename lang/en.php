@@ -341,6 +341,8 @@ return [
     'zip_putaway_group_all' => 'All locations',
     'zip_putaway_new_part' => 'Not in stock yet',
     'zip_putaway_empty' => 'The bag is empty.',
+    'zip_putaway_in_bag' => 'bag says: {count}',
+    'zip_putaway_select_all' => 'Select all',
     'zip_putaway_apply' => 'Put away selected',
     'zip_putaway_summary' => '{selected} of {total} rows will be put away, value {value}',
     'zip_putaway_none_selected' => 'Choose a location for at least one part first.',

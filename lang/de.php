@@ -341,6 +341,8 @@ return [
     'zip_putaway_group_all' => 'Alle Lagerorte',
     'zip_putaway_new_part' => 'Noch nicht im Lager',
     'zip_putaway_empty' => 'Der Beutel ist leer.',
+    'zip_putaway_in_bag' => 'laut Beutel: {count}',
+    'zip_putaway_select_all' => 'Alle auswählen',
     'zip_putaway_apply' => 'Ausgewählte einlagern',
     'zip_putaway_summary' => '{selected} von {total} Positionen werden eingelagert, Wert {value}',
     'zip_putaway_none_selected' => 'Wähle zuerst für mindestens ein Teil einen Lagerort.',

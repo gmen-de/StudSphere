@@ -178,8 +178,9 @@ function getZipBagPutawayData(PDO $pdo, int $bagId, string $locale): array
 
 /**
  * Moves the picked rows out of the bag. Each assignment names the row
- * (part_id, color_id, condition_type), its target location and optionally how
- * many to move (default and maximum: all of it); a row that no
+ * (part_id, color_id, condition_type), its target location and optionally the
+ * counted quantity (default: what the bag says; the bag's stock is corrected
+ * to it and the whole row leaves the bag); a row that no
  * longer exists in the bag, or a target that isn't a regular location, is
  * skipped rather than failing the whole batch.
  *
@@ -196,6 +197,10 @@ function putawayZipBagItems(PDO $pdo, int $bagId, array $assignments, ?int $user
     $note = 'Einlagern aus ' . ($bag['name'] ?? '');
     $moved = 0;
     $skipped = 0;
+    $rowStmt = $pdo->prepare(
+        'SELECT quantity, damaged_quantity, spare_quantity, spare_damaged_quantity
+         FROM storage_items WHERE location_id = ? AND part_id = ? AND color_id = ? AND condition_type = ?'
+    );
     foreach ($assignments as $a) {
         $target = (int) ($a['location_id'] ?? 0);
         if ($target <= 0 || isset($excluded[$target]) || getStorageLocation($target) === null) {
@@ -205,20 +210,26 @@ function putawayZipBagItems(PDO $pdo, int $bagId, array $assignments, ?int $user
         $condition = ($a['condition_type'] ?? '') === 'new' ? 'new' : 'used';
         $partId = (int) ($a['part_id'] ?? 0);
         $colorId = (int) ($a['color_id'] ?? 0);
-        $row = getStorageItemRow($bagId, $partId, $colorId, $condition);
-        $available = $row !== null ? (int) $row['quantity'] : 0;
-        $quantity = min($available, (int) ($a['quantity'] ?? $available));
-        if ($quantity <= 0) {
+        $rowStmt->execute([$bagId, $partId, $colorId, $condition]);
+        $row = $rowStmt->fetch();
+        if ($row === false) {
             $skipped++;
             continue;
         }
-        if ($quantity === $available) {
-            // Everything: moves the whole row (damaged/spare counts too).
-            moveStorageItem($bagId, $target, $partId, $colorId, $condition, $userId, $note);
+        // The quantity is what the user actually counted: the whole row leaves
+        // the bag either way. A different count first corrects the bag's own
+        // stock (logged as a correction), so a shortfall or surplus doesn't
+        // stay behind; the corrected row then moves as one.
+        $quantity = max(0, (int) ($a['quantity'] ?? $row['quantity']));
+        if ($quantity !== (int) $row['quantity']) {
+            setStorageItemQuantity($bagId, $partId, $colorId, $condition, $quantity, $userId, null, null, $note . ': Zählkorrektur');
+        }
+        if ($quantity === 0 && (int) $row['damaged_quantity'] === 0 && (int) $row['spare_quantity'] === 0 && (int) $row['spare_damaged_quantity'] === 0) {
+            // Nothing there after all: the row just goes away.
+            $pdo->prepare('DELETE FROM storage_items WHERE location_id = ? AND part_id = ? AND color_id = ? AND condition_type = ?')
+                ->execute([$bagId, $partId, $colorId, $condition]);
         } else {
-            // Part of it: the rest stays in the bag, as a linked out/in pair.
-            $outId = setStorageItemQuantity($bagId, $partId, $colorId, $condition, $available - $quantity, $userId, null, 'move_out', $note);
-            addStorageStock($target, $partId, $colorId, $condition, $quantity, $userId, 'move_in', $outId, $note);
+            moveStorageItem($bagId, $target, $partId, $colorId, $condition, $userId, $note);
         }
         $moved++;
     }

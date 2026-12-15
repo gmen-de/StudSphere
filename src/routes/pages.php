@@ -937,6 +937,8 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
         'zipPutawayGroupAll' => t('zip_putaway_group_all'),
         'zipPutawayNewPart' => t('zip_putaway_new_part'),
         'zipPutawayEmpty' => t('zip_putaway_empty'),
+        'zipPutawayInBag' => t('zip_putaway_in_bag'),
+        'zipPutawaySelectAll' => t('zip_putaway_select_all'),
         'zipPutawaySummary' => t('zip_putaway_summary'),
         'zipPutawayNoneSelected' => t('zip_putaway_none_selected'),
         'zipPutawayFailed' => t('zip_putaway_failed'),
@@ -2575,6 +2577,13 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     table.className = 'zip-putaway-table';
     table.style.width = '100%';
     var headRow = document.createElement('tr');
+    var selectAllTh = document.createElement('th');
+    var selectAll = document.createElement('input');
+    selectAll.type = 'checkbox';
+    selectAll.checked = true;
+    selectAll.title = texts.zipPutawaySelectAll;
+    selectAllTh.appendChild(selectAll);
+    headRow.appendChild(selectAllTh);
     [texts.zipPutawayColImage, texts.zipPutawayColPart, texts.zipPutawayColLocation, texts.zipPutawayColQuantity, texts.zipPutawayColPrice].forEach(function(label) {
       var th = document.createElement('th');
       th.textContent = label;
@@ -2590,6 +2599,13 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     var currency = '';
     data.items.forEach(function(item) {
       var tr = document.createElement('tr');
+
+      // Parts that aren't put away (unchecked) stay in the bag untouched.
+      var checkCell = document.createElement('td');
+      var check = document.createElement('input');
+      check.type = 'checkbox';
+      checkCell.appendChild(check);
+      tr.appendChild(checkCell);
 
       var imageCell = document.createElement('td');
       if (item.thumbnail) {
@@ -2655,16 +2671,17 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       var quantityInput = document.createElement('input');
       quantityInput.type = 'number';
       quantityInput.min = '0';
-      quantityInput.max = String(item.quantity);
       quantityInput.value = String(item.quantity);
       quantityInput.style.width = '5rem';
       quantityCell.appendChild(quantityInput);
-      var quantityMax = document.createElement('span');
-      quantityMax.className = 'hint';
-      quantityMax.textContent = ' / ' + item.quantity;
-      quantityCell.appendChild(quantityMax);
+      // What was actually counted may differ from what the bag says.
+      var quantityHint = document.createElement('div');
+      quantityHint.className = 'hint';
+      quantityHint.textContent = texts.zipPutawayInBag.replace('{count}', item.quantity);
+      quantityCell.appendChild(quantityHint);
       tr.appendChild(quantityCell);
-      selects.push({ item: item, select: select, quantityInput: quantityInput });
+      check.checked = select.value !== '';
+      selects.push({ item: item, select: select, quantityInput: quantityInput, check: check });
 
       var priceCell = document.createElement('td');
       priceCell.textContent = item.unit_price || '–';
@@ -2678,17 +2695,19 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     table.appendChild(tbody);
     zipPutawayBody.appendChild(table);
 
-    // The amount to put away, kept between 0 and what the bag holds.
+    // The counted amount (may be above or below what the bag says, 0 = none
+    // there at all); an empty field counts as the bag's own number.
     function rowQuantity(s) {
       var q = parseInt(s.quantityInput.value, 10);
-      if (isNaN(q) || q < 0) {
-        return 0;
+      if (isNaN(q)) {
+        return s.item.quantity;
       }
-      return Math.min(q, s.item.quantity);
+      return Math.max(0, q);
     }
 
+    // Checked rows with a target location are put away.
     function activeRows() {
-      return selects.filter(function(s) { return s.select.value !== '' && rowQuantity(s) > 0; });
+      return selects.filter(function(s) { return s.check.checked && s.select.value !== ''; });
     }
 
     function updateSummary() {
@@ -2706,8 +2725,17 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       zipPutawayApply.disabled = rows.length === 0;
     }
     selects.forEach(function(s) {
-      s.select.addEventListener('change', updateSummary);
+      s.select.addEventListener('change', function() {
+        // Picking a location ticks the row, clearing it unticks it.
+        s.check.checked = s.select.value !== '';
+        updateSummary();
+      });
+      s.check.addEventListener('change', updateSummary);
       s.quantityInput.addEventListener('input', updateSummary);
+    });
+    selectAll.addEventListener('change', function() {
+      selects.forEach(function(s) { s.check.checked = selectAll.checked && s.select.value !== ''; });
+      updateSummary();
     });
     updateSummary();
 
