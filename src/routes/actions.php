@@ -975,7 +975,36 @@ if (isset($_GET['action']) && $_GET['action'] === 'location_content') {
         // itself only ever needs to know the flag's own on/off state for its
         // checkbox, not any session progress.
         'stocktakeFlagged' => $location['flagged_for_stocktake_at'] !== null,
+        // A sorter's ZIP bag gets the "Einlagern" button (src/zip_bags.php).
+        'isZipBag' => isSorterZipBag($pdo, $locationId),
     ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+// "Einlagern" for a sorter's ZIP bag (src/zip_bags.php): the dialog's rows, and
+// the move of the rows the user picked a target location for.
+if (isset($_GET['action']) && $_GET['action'] === 'zip_bag_putaway') {
+    header('Content-Type: application/json');
+    $bagId = (int) ($_GET['location_id'] ?? 0);
+    if (!isSorterZipBag($pdo, $bagId)) {
+        http_response_code(404);
+        echo json_encode(['error' => t('location_detail_not_found')], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    echo json_encode(getZipBagPutawayData($pdo, $bagId, getLocale()), JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'zip_bag_putaway_apply') {
+    header('Content-Type: application/json');
+    try {
+        $assignments = json_decode((string) ($_POST['assignments'] ?? '[]'), true);
+        $result = putawayZipBagItems($pdo, (int) ($_POST['location_id'] ?? 0), is_array($assignments) ? $assignments : [], (int) $_SESSION['user_id']);
+        echo json_encode(['ok' => true] + $result, JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $e) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
     exit;
 }
 

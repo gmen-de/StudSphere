@@ -845,6 +845,17 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     $content .= '<button type="submit">' . htmlspecialchars(t('location_bulk_relocate_confirm_button')) . '</button>';
     $content .= '</form></div></div>';
 
+    // "Einlagern" for a sorter's ZIP bag (src/zip_bags.php): one row per part,
+    // filled client-side from action=zip_bag_putaway.
+    $content .= '<div class="modal-overlay" id="zip-putaway-modal" style="display:none;">';
+    $content .= '<div class="modal-box" style="max-width:64rem;"><button type="button" class="modal-close" id="zip-putaway-modal-close" aria-label="' . htmlspecialchars(t('close_button')) . '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
+    $content .= '<h2 id="zip-putaway-heading"></h2>';
+    $content .= '<div id="zip-putaway-message" class="add-stock-message"></div>';
+    $content .= '<div id="zip-putaway-body" style="overflow:auto;min-height:0;"></div>';
+    $content .= '<p class="hint" id="zip-putaway-summary"></p>';
+    $content .= '<button type="button" id="zip-putaway-apply">' . htmlspecialchars(t('zip_putaway_apply')) . '</button>';
+    $content .= '</div></div>';
+
     // "Bauanleitungen" (src/instruction_manuals.php) — the add-tile's mini
     // form. One shared instance, populated with whichever location's add
     // tile was clicked; set selection is a small live search (no existing
@@ -914,6 +925,21 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
         'ldrawCurrent' => t('ldraw_set_render_current'),
         'ldrawWaiting' => t('ldraw_set_render_waiting'),
         'ldrawRateLimited' => t('ldraw_rate_limited'),
+        'zipPutawayButton' => t('zip_putaway_button'),
+        'zipPutawayTitle' => t('zip_putaway_title'),
+        'zipPutawayColImage' => t('zip_putaway_col_image'),
+        'zipPutawayColPart' => t('zip_putaway_col_part'),
+        'zipPutawayColLocation' => t('zip_putaway_col_location'),
+        'zipPutawayColQuantity' => t('zip_putaway_col_quantity'),
+        'zipPutawayColPrice' => t('zip_putaway_col_price'),
+        'zipPutawayChoose' => t('zip_putaway_choose'),
+        'zipPutawayGroupExisting' => t('zip_putaway_group_existing'),
+        'zipPutawayGroupAll' => t('zip_putaway_group_all'),
+        'zipPutawayNewPart' => t('zip_putaway_new_part'),
+        'zipPutawayEmpty' => t('zip_putaway_empty'),
+        'zipPutawaySummary' => t('zip_putaway_summary'),
+        'zipPutawayNoneSelected' => t('zip_putaway_none_selected'),
+        'zipPutawayFailed' => t('zip_putaway_failed'),
         'addIcon' => getActionIcon('add'),
         'newChildLabel' => t('locations_tree_new_child_label'),
         'addModalHeading' => t('location_add_modal_heading'),
@@ -2448,6 +2474,17 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     var actions = document.createElement('div');
     actions.className = 'location-options-actions';
 
+    if (data.isZipBag) {
+      var putawayBtn = document.createElement('button');
+      putawayBtn.type = 'button';
+      putawayBtn.className = 'location-options-action-btn';
+      putawayBtn.textContent = texts.zipPutawayButton;
+      putawayBtn.addEventListener('click', function() {
+        openZipPutawayModal(id, name);
+      });
+      actions.appendChild(putawayBtn);
+    }
+
     var editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'location-options-action-btn';
@@ -2480,6 +2517,206 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
 
     bar.appendChild(actions);
     return bar;
+  }
+
+  // "Einlagern" dialog for a sorter's ZIP bag: one row per part with a location
+  // choice (the places the part is already stored in first, then every
+  // location), the quantity and the cached BrickLink price. Rows left without
+  // a location stay in the bag; the rest is moved by zip_bag_putaway_apply.
+  var zipPutawayModal = document.getElementById('zip-putaway-modal');
+  var zipPutawayBody = document.getElementById('zip-putaway-body');
+  var zipPutawayMessage = document.getElementById('zip-putaway-message');
+  var zipPutawaySummary = document.getElementById('zip-putaway-summary');
+  var zipPutawayApply = document.getElementById('zip-putaway-apply');
+  var zipPutawayClose = document.getElementById('zip-putaway-modal-close');
+
+  if (zipPutawayClose) {
+    zipPutawayClose.addEventListener('click', function() {
+      zipPutawayModal.style.display = 'none';
+    });
+  }
+
+  function openZipPutawayModal(id, name) {
+    if (!zipPutawayModal) {
+      return;
+    }
+    document.getElementById('zip-putaway-heading').textContent = texts.zipPutawayTitle.replace('{name}', name);
+    zipPutawayMessage.textContent = '';
+    zipPutawayBody.innerHTML = '<p class="hint">' + texts.loading + '</p>';
+    zipPutawaySummary.textContent = '';
+    zipPutawayApply.disabled = true;
+    zipPutawayModal.style.display = 'flex';
+
+    fetch('?action=zip_bag_putaway&location_id=' + id, { credentials: 'same-origin' })
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        if (data.error) {
+          zipPutawayBody.textContent = data.error;
+          return;
+        }
+        renderZipPutaway(id, data);
+      })
+      .catch(function() {
+        zipPutawayBody.innerHTML = '<p class="hint">' + texts.errorRetry + '</p>';
+      });
+  }
+
+  function renderZipPutaway(bagId, data) {
+    zipPutawayBody.innerHTML = '';
+    if (!data.items.length) {
+      var empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.textContent = texts.zipPutawayEmpty;
+      zipPutawayBody.appendChild(empty);
+      return;
+    }
+
+    var table = document.createElement('table');
+    table.className = 'zip-putaway-table';
+    table.style.width = '100%';
+    var headRow = document.createElement('tr');
+    [texts.zipPutawayColImage, texts.zipPutawayColPart, texts.zipPutawayColLocation, texts.zipPutawayColQuantity, texts.zipPutawayColPrice].forEach(function(label) {
+      var th = document.createElement('th');
+      th.textContent = label;
+      th.style.textAlign = 'left';
+      headRow.appendChild(th);
+    });
+    var thead = document.createElement('thead');
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    var tbody = document.createElement('tbody');
+    var selects = [];
+    var totalValue = 0;
+    var currency = '';
+    data.items.forEach(function(item) {
+      var tr = document.createElement('tr');
+
+      var imageCell = document.createElement('td');
+      if (item.thumbnail) {
+        var img = document.createElement('img');
+        img.src = item.thumbnail;
+        img.alt = '';
+        img.style.cssText = 'width:3rem;height:3rem;object-fit:contain;';
+        imageCell.appendChild(img);
+      }
+      tr.appendChild(imageCell);
+
+      var partCell = document.createElement('td');
+      var num = document.createElement('strong');
+      num.textContent = item.part_num;
+      partCell.appendChild(num);
+      var detail = document.createElement('div');
+      detail.className = 'hint';
+      detail.textContent = item.part_name + ' · ' + item.color_name;
+      partCell.appendChild(detail);
+      tr.appendChild(partCell);
+
+      var locationCell = document.createElement('td');
+      var select = document.createElement('select');
+      var placeholder = document.createElement('option');
+      placeholder.value = '';
+      placeholder.textContent = texts.zipPutawayChoose;
+      select.appendChild(placeholder);
+      if (item.locations.length) {
+        var existingGroup = document.createElement('optgroup');
+        existingGroup.label = texts.zipPutawayGroupExisting;
+        item.locations.forEach(function(loc) {
+          var option = document.createElement('option');
+          option.value = loc.id;
+          option.textContent = loc.path + ' (' + loc.quantity + ')';
+          existingGroup.appendChild(option);
+        });
+        select.appendChild(existingGroup);
+      }
+      var allGroup = document.createElement('optgroup');
+      allGroup.label = texts.zipPutawayGroupAll;
+      data.locations.forEach(function(loc) {
+        var option = document.createElement('option');
+        option.value = loc.id;
+        option.textContent = loc.path;
+        allGroup.appendChild(option);
+      });
+      select.appendChild(allGroup);
+      // Where the part already lives is the natural default; a part that's
+      // new to the stock has to be placed by hand.
+      if (item.locations.length) {
+        select.value = String(item.locations[0].id);
+      }
+      locationCell.appendChild(select);
+      if (!item.locations.length) {
+        var newHint = document.createElement('div');
+        newHint.className = 'hint';
+        newHint.textContent = texts.zipPutawayNewPart;
+        locationCell.appendChild(newHint);
+      }
+      tr.appendChild(locationCell);
+      selects.push({ item: item, select: select });
+
+      var quantityCell = document.createElement('td');
+      quantityCell.textContent = item.quantity;
+      tr.appendChild(quantityCell);
+
+      var priceCell = document.createElement('td');
+      priceCell.textContent = item.unit_price || '–';
+      tr.appendChild(priceCell);
+
+      if (item.total_value !== null) {
+        totalValue += item.total_value;
+        currency = item.currency;
+      }
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    zipPutawayBody.appendChild(table);
+
+    function updateSummary() {
+      var chosen = selects.filter(function(s) { return s.select.value !== ''; }).length;
+      zipPutawaySummary.textContent = texts.zipPutawaySummary
+        .replace('{selected}', chosen)
+        .replace('{total}', selects.length)
+        .replace('{value}', totalValue > 0 ? totalValue.toFixed(2).replace('.', ',') + ' ' + currency : '–');
+      zipPutawayApply.disabled = chosen === 0;
+    }
+    selects.forEach(function(s) { s.select.addEventListener('change', updateSummary); });
+    updateSummary();
+
+    zipPutawayApply.onclick = function() {
+      var assignments = selects
+        .filter(function(s) { return s.select.value !== ''; })
+        .map(function(s) {
+          return {
+            part_id: s.item.part_id,
+            color_id: s.item.color_id,
+            condition_type: s.item.condition_type,
+            location_id: parseInt(s.select.value, 10)
+          };
+        });
+      if (!assignments.length) {
+        zipPutawayMessage.textContent = texts.zipPutawayNoneSelected;
+        return;
+      }
+      zipPutawayApply.disabled = true;
+      var formData = new FormData();
+      formData.set('action', 'zip_bag_putaway_apply');
+      formData.set('location_id', String(bagId));
+      formData.set('assignments', JSON.stringify(assignments));
+      fetch('?', { method: 'POST', body: formData, credentials: 'same-origin' })
+        .then(function(r) { return r.json(); })
+        .then(function(res) {
+          if (!res.ok) {
+            zipPutawayMessage.textContent = texts.zipPutawayFailed.replace('{message}', res.message || '');
+            zipPutawayApply.disabled = false;
+            return;
+          }
+          zipPutawayModal.style.display = 'none';
+          refreshContent();
+        })
+        .catch(function() {
+          zipPutawayMessage.textContent = texts.zipPutawayFailed.replace('{message}', texts.errorRetry);
+          zipPutawayApply.disabled = false;
+        });
+    };
   }
 
   function ldrawStatusText(s) {

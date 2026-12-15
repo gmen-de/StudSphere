@@ -63,6 +63,7 @@ Die Maschine nummeriert ihre Vorgänge fortlaufend. StudSphere merkt sich je Sch
 ## Weiteres
 
 - Der Rebrickable-API-Key wird über den Setup-Assistenten oder die Einstellungen gesetzt und in der Tabelle `app_settings` gespeichert (nicht in `src/config.php`)
+- ZIP-Beutel der Sortiermaschine (Lagerort `ZIP-Storage/ZIPnnnn`) haben auf der Lagerseite den Button **Einlagern**. Er zeigt eine Tabelle mit einem Teil pro Zeile (Bild, Teilenummer, Lagerort, Menge, BrickLink-Preis). Als Lagerort sind die Orte vorausgewählt, an denen das Teil schon liegt. Fehlt es noch im Lager, wählt man einen Ort aus allen regulären Lagerorten. Zeilen ohne Lagerort bleiben im Beutel. Code: `src/zip_bags.php`.
 - Anfragen an die Rebrickable-API sind auf 60 pro Stunde begrenzt (gleitendes Fenster über alle Aufrufer: Import, Teile-Nachschlagen, Sortiermaschine). Die Zeitpunkte stehen in `app_settings` unter `rebrickable_api_calls`. Ist das Limit erreicht, bricht der Aufruf mit einer Meldung samt Wartezeit ab. CSV-Downloads und Bilder vom CDN zählen nicht mit. Die Konstante `REBRICKABLE_API_HOURLY_LIMIT` steht in `src/rebrickable.php`.
 - `src/config.php` enthält ausschließlich die MariaDB-Verbindungsdaten. Die Datei ist bewusst **nicht** in Git enthalten (siehe `.gitignore`) und wird vom Setup-Assistenten beim ersten Durchlauf erzeugt — `src/config.example.php` ist die getrackte Vorlage. Dadurch überschreibt ein `git pull`/Überkopieren neuer Projektdateien nie die echten Zugangsdaten.
 
