@@ -848,12 +848,21 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     // "Einlagern" for a sorter's ZIP bag (src/zip_bags.php): one row per part,
     // filled client-side from action=zip_bag_putaway.
     $content .= '<div class="modal-overlay" id="zip-putaway-modal" style="display:none;">';
-    $content .= '<div class="modal-box" style="max-width:64rem;"><button type="button" class="modal-close" id="zip-putaway-modal-close" aria-label="' . htmlspecialchars(t('close_button')) . '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
+    $content .= '<div class="modal-box" style="width:90vw;max-width:90vw;"><button type="button" class="modal-close" id="zip-putaway-modal-close" aria-label="' . htmlspecialchars(t('close_button')) . '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
     $content .= '<h2 id="zip-putaway-heading"></h2>';
     $content .= '<div id="zip-putaway-message" class="add-stock-message"></div>';
     $content .= '<div id="zip-putaway-body" style="overflow:auto;min-height:0;"></div>';
     $content .= '<p class="hint" id="zip-putaway-summary"></p>';
     $content .= '<button type="button" id="zip-putaway-apply">' . htmlspecialchars(t('zip_putaway_apply')) . '</button>';
+    $content .= '</div></div>';
+
+    // The location picker of "Baustein einlagern", for one row of the dialog above.
+    $content .= '<div class="modal-overlay" id="zip-putaway-picker-modal" style="display:none;">';
+    $content .= '<div class="modal-box" style="max-width:32rem;"><button type="button" class="modal-close" id="zip-putaway-picker-close" aria-label="' . htmlspecialchars(t('close_button')) . '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg></button>';
+    $content .= '<h2>' . htmlspecialchars(t('zip_putaway_col_location')) . '</h2>';
+    $content .= '<div id="zip-putaway-picker" class="location-picker"></div>';
+    $content .= '<div id="zip-putaway-picker-message" class="add-stock-message"></div>';
+    $content .= '<button type="button" id="zip-putaway-picker-confirm">' . htmlspecialchars(t('zip_putaway_pick_confirm')) . '</button>';
     $content .= '</div></div>';
 
     // "Bauanleitungen" (src/instruction_manuals.php) — the add-tile's mini
@@ -938,6 +947,8 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
         'zipPutawayNewPart' => t('zip_putaway_new_part'),
         'zipPutawayEmpty' => t('zip_putaway_empty'),
         'zipPutawayInBag' => t('zip_putaway_in_bag'),
+        'zipPutawayPick' => t('zip_putaway_pick'),
+        'zipPutawayNotAllowed' => t('zip_putaway_not_allowed'),
         'zipPutawaySelectAll' => t('zip_putaway_select_all'),
         'zipPutawaySummary' => t('zip_putaway_summary'),
         'zipPutawayNoneSelected' => t('zip_putaway_none_selected'),
@@ -2573,6 +2584,16 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       return;
     }
 
+    // Locations the putaway accepts (the picker also offers e.g. the sorter's
+    // own bins, which the server would refuse).
+    var allowed = {};
+    data.locations.forEach(function(loc) { allowed[String(loc.id)] = loc.path; });
+
+    function shortLabel(path) {
+      var parts = path.split(' -> ');
+      return parts.slice(-2).join(' > ');
+    }
+
     var table = document.createElement('table');
     table.className = 'zip-putaway-table';
     table.style.width = '100%';
@@ -2595,10 +2616,11 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     table.appendChild(thead);
 
     var tbody = document.createElement('tbody');
-    var selects = [];
+    var rows = [];
     var currency = '';
     data.items.forEach(function(item) {
       var tr = document.createElement('tr');
+      var row = { item: item, locationId: '', chips: [] };
 
       // Parts that aren't put away (unchecked) stay in the bag untouched.
       var checkCell = document.createElement('td');
@@ -2606,6 +2628,7 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       check.type = 'checkbox';
       checkCell.appendChild(check);
       tr.appendChild(checkCell);
+      row.check = check;
 
       var imageCell = document.createElement('td');
       if (item.thumbnail) {
@@ -2627,38 +2650,32 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       partCell.appendChild(detail);
       tr.appendChild(partCell);
 
+      // Same idea as "Baustein einlagern" (part modal): the places the part is
+      // already stored as quick buttons, plus the folder-by-folder picker for
+      // any other location.
       var locationCell = document.createElement('td');
-      var select = document.createElement('select');
-      var placeholder = document.createElement('option');
-      placeholder.value = '';
-      placeholder.textContent = texts.zipPutawayChoose;
-      select.appendChild(placeholder);
-      if (item.locations.length) {
-        var existingGroup = document.createElement('optgroup');
-        existingGroup.label = texts.zipPutawayGroupExisting;
-        item.locations.forEach(function(loc) {
-          var option = document.createElement('option');
-          option.value = loc.id;
-          option.textContent = loc.path + ' (' + loc.quantity + ')';
-          existingGroup.appendChild(option);
-        });
-        select.appendChild(existingGroup);
-      }
-      var allGroup = document.createElement('optgroup');
-      allGroup.label = texts.zipPutawayGroupAll;
-      data.locations.forEach(function(loc) {
-        var option = document.createElement('option');
-        option.value = loc.id;
-        option.textContent = loc.path;
-        allGroup.appendChild(option);
+      var chosen = document.createElement('div');
+      chosen.style.fontWeight = '600';
+      locationCell.appendChild(chosen);
+      var chipBox = document.createElement('div');
+      chipBox.className = 'part-modal-quick-locations';
+      item.locations.forEach(function(loc) {
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'part-modal-quick-location-btn';
+        chip.textContent = loc.label + ' (' + loc.quantity + ')';
+        chip.title = loc.path;
+        chip.addEventListener('click', function() { setLocation(loc.id); });
+        chipBox.appendChild(chip);
+        row.chips.push({ id: String(loc.id), el: chip });
       });
-      select.appendChild(allGroup);
-      // Where the part already lives is the natural default; a part that's
-      // new to the stock has to be placed by hand.
-      if (item.locations.length) {
-        select.value = String(item.locations[0].id);
-      }
-      locationCell.appendChild(select);
+      var pickBtn = document.createElement('button');
+      pickBtn.type = 'button';
+      pickBtn.className = 'part-modal-quick-location-btn';
+      pickBtn.textContent = texts.zipPutawayPick;
+      pickBtn.addEventListener('click', function() { openZipPutawayPicker(row.locationId, setLocation, allowed); });
+      chipBox.appendChild(pickBtn);
+      locationCell.appendChild(chipBox);
       if (!item.locations.length) {
         var newHint = document.createElement('div');
         newHint.className = 'hint';
@@ -2666,6 +2683,17 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
         locationCell.appendChild(newHint);
       }
       tr.appendChild(locationCell);
+
+      function setLocation(locationId) {
+        row.locationId = locationId === null || locationId === undefined ? '' : String(locationId);
+        chosen.textContent = row.locationId !== '' ? shortLabel(allowed[row.locationId] || '') : texts.zipPutawayChoose;
+        chosen.title = row.locationId !== '' ? allowed[row.locationId] || '' : '';
+        row.chips.forEach(function(c) { c.el.style.outline = c.id === row.locationId ? '2px solid #2563eb' : ''; });
+        // Picking a location ticks the row.
+        row.check.checked = row.locationId !== '';
+        updateSummary();
+      }
+      row.setLocation = setLocation;
 
       var quantityCell = document.createElement('td');
       var quantityInput = document.createElement('input');
@@ -2686,8 +2714,7 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       bagQuantity.style.cssText = 'width:4.5rem;display:inline-block;';
       quantityCell.appendChild(bagQuantity);
       tr.appendChild(quantityCell);
-      check.checked = select.value !== '';
-      selects.push({ item: item, select: select, quantityInput: quantityInput, check: check });
+      row.quantityInput = quantityInput;
 
       var priceCell = document.createElement('td');
       priceCell.textContent = item.unit_price || '–';
@@ -2696,6 +2723,7 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
       if (item.total_value !== null) {
         currency = item.currency;
       }
+      rows.push(row);
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
@@ -2713,37 +2741,40 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
 
     // Checked rows with a target location are put away.
     function activeRows() {
-      return selects.filter(function(s) { return s.check.checked && s.select.value !== ''; });
+      return rows.filter(function(s) { return s.check.checked && s.locationId !== ''; });
     }
 
     function updateSummary() {
-      var rows = activeRows();
+      var active = activeRows();
       var value = 0;
-      rows.forEach(function(s) {
+      active.forEach(function(s) {
         if (s.item.total_value !== null) {
           value += s.item.total_value / s.item.quantity * rowQuantity(s);
         }
       });
       zipPutawaySummary.textContent = texts.zipPutawaySummary
-        .replace('{selected}', rows.length)
-        .replace('{total}', selects.length)
+        .replace('{selected}', active.length)
+        .replace('{total}', rows.length)
         .replace('{value}', value > 0 ? value.toFixed(2).replace('.', ',') + ' ' + currency : '–');
-      zipPutawayApply.disabled = rows.length === 0;
+      zipPutawayApply.disabled = active.length === 0;
     }
-    selects.forEach(function(s) {
-      s.select.addEventListener('change', function() {
-        // Picking a location ticks the row, clearing it unticks it.
-        s.check.checked = s.select.value !== '';
+
+    rows.forEach(function(s) {
+      s.check.addEventListener('change', function() {
+        // A row without a location can't be ticked.
+        if (s.check.checked && s.locationId === '') {
+          s.check.checked = false;
+        }
         updateSummary();
       });
-      s.check.addEventListener('change', updateSummary);
       s.quantityInput.addEventListener('input', updateSummary);
+      // The part's own known place is the natural default.
+      s.setLocation(s.item.locations.length ? s.item.locations[0].id : null);
     });
     selectAll.addEventListener('change', function() {
-      selects.forEach(function(s) { s.check.checked = selectAll.checked && s.select.value !== ''; });
+      rows.forEach(function(s) { s.check.checked = selectAll.checked && s.locationId !== ''; });
       updateSummary();
     });
-    updateSummary();
 
     zipPutawayApply.onclick = function() {
       var assignments = activeRows().map(function(s) {
@@ -2751,7 +2782,7 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
           part_id: s.item.part_id,
           color_id: s.item.color_id,
           condition_type: s.item.condition_type,
-          location_id: parseInt(s.select.value, 10),
+          location_id: parseInt(s.locationId, 10),
           quantity: rowQuantity(s)
         };
       });
@@ -2780,6 +2811,43 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
           zipPutawayApply.disabled = false;
         });
     };
+  }
+
+  // The folder-by-folder location picker (the one "Baustein einlagern" uses),
+  // in a small dialog on top; "Übernehmen" hands the chosen location back.
+  var zipPickerModal = document.getElementById('zip-putaway-picker-modal');
+  var zipPickerBox = document.getElementById('zip-putaway-picker');
+  var zipPickerMessage = document.getElementById('zip-putaway-picker-message');
+  var zipPickerConfirm = document.getElementById('zip-putaway-picker-confirm');
+  var zipPickerClose = document.getElementById('zip-putaway-picker-close');
+  var zipPickerValue = null;
+
+  if (zipPickerClose) {
+    zipPickerClose.addEventListener('click', function() {
+      zipPickerModal.style.display = 'none';
+    });
+  }
+
+  function openZipPutawayPicker(currentLocationId, onPick, allowed) {
+    zipPickerValue = currentLocationId || null;
+    zipPickerMessage.textContent = '';
+    zipPickerBox.innerHTML = '';
+    window.createLocationPicker(zipPickerBox, texts, function(value) {
+      zipPickerValue = value;
+      zipPickerMessage.textContent = '';
+    }, currentLocationId || undefined);
+    zipPickerConfirm.onclick = function() {
+      if (!zipPickerValue) {
+        return;
+      }
+      if (!Object.prototype.hasOwnProperty.call(allowed, String(zipPickerValue))) {
+        zipPickerMessage.textContent = texts.zipPutawayNotAllowed;
+        return;
+      }
+      zipPickerModal.style.display = 'none';
+      onPick(zipPickerValue);
+    };
+    zipPickerModal.style.display = 'flex';
   }
 
   function ldrawStatusText(s) {

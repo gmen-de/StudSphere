@@ -144,7 +144,13 @@ function getZipBagPutawayData(PDO $pdo, int $bagId, string $locale): array
         $locations = [];
         foreach (array_slice($perLocation, 0, 8, true) as $locationId => $info) {
             $pathCache[$locationId] ??= getStorageLocationPath($locationId);
-            $locations[] = ['id' => $locationId, 'path' => $pathCache[$locationId], 'quantity' => $info['quantity'], 'sameColor' => $info['same'] > 0];
+            $locations[] = [
+                'id' => $locationId,
+                'path' => $pathCache[$locationId],
+                'label' => getShortLocationLabel($pdo, $locationId)['label'],
+                'quantity' => $info['quantity'],
+                'sameColor' => $info['same'] > 0,
+            ];
         }
 
         $priceEntry = $prices[$partId . ':' . $colorId] ?? null;
