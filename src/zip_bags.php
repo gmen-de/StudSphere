@@ -271,6 +271,11 @@ function removeEmptyZipBags(PDO $pdo, ?int $onlyBagId = null): int
         if ($onlyBagId !== null && $id !== $onlyBagId) {
             continue;
         }
+        // Rows left at 0 (a part counted away to nothing) are no content.
+        $pdo->prepare(
+            'DELETE FROM storage_items WHERE location_id = ? AND quantity = 0
+             AND damaged_quantity = 0 AND spare_quantity = 0 AND spare_damaged_quantity = 0'
+        )->execute([$id]);
         if (locationHasStock($id) || locationHasChildren($id)) {
             continue;
         }
