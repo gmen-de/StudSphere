@@ -705,6 +705,7 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     // static, non-clickable "Lager" root (id null — not a real
     // storage_locations row, purely a grouping label the client special-cases)
     // so the tree always has a single, always-expanded starting point.
+    removeEmptyZipBags($pdo);
     $tree = getStorageLocationTree();
 
     // BrickLink value per location, rolled up to include every sub-location
@@ -3019,6 +3020,11 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
     fetch('?action=location_content&location_id=' + id + '&recursive=' + (recursiveEnabled ? '1' : '0'), { credentials: 'same-origin' })
       .then(function(r) { return r.json(); })
       .then(function(data) {
+        if (data && data.removed) {
+          // The emptied ZIP bag is gone: reload so the tree drops it.
+          window.location.reload();
+          return;
+        }
         if (myToken === loadToken) {
           renderContent(id, name, data);
         }

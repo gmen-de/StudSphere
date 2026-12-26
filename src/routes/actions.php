@@ -736,6 +736,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'location_ancestors') {
 if (isset($_GET['action']) && $_GET['action'] === 'location_content') {
     header('Content-Type: application/json');
     $locationId = (int) ($_GET['location_id'] ?? 0);
+    // An emptied ZIP bag deletes itself; the explorer then reloads its tree.
+    if ($locationId > 0 && removeEmptyZipBags($pdo, $locationId) > 0) {
+        echo json_encode(['removed' => true]);
+        exit;
+    }
     $location = getStorageLocation($locationId);
     if ($location === null) {
         http_response_code(404);

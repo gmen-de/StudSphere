@@ -249,8 +249,10 @@ function putawayZipBagItems(PDO $pdo, int $bagId, array $assignments, ?int $user
 /**
  * Deletes ZIP bags that hold nothing any more (no stock rows of any kind, no
  * minifigs, no sub-locations), so an emptied bag disappears from the
- * explorer. With $onlyBagId just that bag is checked, otherwise every ZIP
- * bag of every sorter. Returns how many locations were deleted.
+ * explorer, whatever emptied it (put away, deleted as unusable, ...). Called
+ * whenever the explorer loads (every bag) or shows a bag (just that one).
+ * With $onlyBagId just that bag is checked, otherwise every ZIP bag of every
+ * sorter. Returns how many locations were deleted.
  */
 function removeEmptyZipBags(PDO $pdo, ?int $onlyBagId = null): int
 {
@@ -259,6 +261,9 @@ function removeEmptyZipBags(PDO $pdo, ?int $onlyBagId = null): int
          JOIN storage_locations zip ON zip.id = bag.parent_id AND zip.name = ' . $pdo->quote(SORTER_API_ZIP_STORAGE) . '
          JOIN sorter_api_keys k ON k.root_location_id = zip.parent_id
          WHERE bag.location_type IS NULL'
+        // The sweep spares bags younger than two minutes: the sorter creates
+        // a bag a moment before it moves the bin's parts in.
+        . ($onlyBagId === null ? ' AND bag.created_at < NOW() - INTERVAL 2 MINUTE' : '')
     );
     $removed = 0;
     foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $id) {
