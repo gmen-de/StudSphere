@@ -191,7 +191,7 @@ function getZipBagPutawayData(PDO $pdo, int $bagId, string $locale): array
  * skipped rather than failing the whole batch.
  *
  * @param array<int, array{part_id:int, color_id:int, condition_type:string, location_id:int}> $assignments
- * @return array{moved:int, skipped:int}
+ * @return array{moved:int, skipped:int, bagRemoved:bool}
  */
 function putawayZipBagItems(PDO $pdo, int $bagId, array $assignments, ?int $userId): array
 {
@@ -242,5 +242,44 @@ function putawayZipBagItems(PDO $pdo, int $bagId, array $assignments, ?int $user
     if ($moved > 0) {
         refreshAppStatsCache($pdo);
     }
-    return ['moved' => $moved, 'skipped' => $skipped];
+    $bagRemoved = removeEmptyZipBags($pdo, $bagId) > 0;
+    return ['moved' => $moved, 'skipped' => $skipped, 'bagRemoved' => $bagRemoved];
+}
+
+/**
+ * Deletes ZIP bags that hold nothing any more (no stock rows of any kind, no
+ * minifigs, no sub-locations), so an emptied bag disappears from the
+ * explorer. With $onlyBagId just that bag is checked, otherwise every ZIP
+ * bag of every sorter. Returns how many locations were deleted.
+ */
+function removeEmptyZipBags(PDO $pdo, ?int $onlyBagId = null): int
+{
+    $stmt = $pdo->query(
+        'SELECT bag.id FROM storage_locations bag
+         JOIN storage_locations zip ON zip.id = bag.parent_id AND zip.name = ' . $pdo->quote(SORTER_API_ZIP_STORAGE) . '
+         JOIN sorter_api_keys k ON k.root_location_id = zip.parent_id
+         WHERE bag.location_type IS NULL'
+    );
+    $removed = 0;
+    foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $id) {
+        $id = (int) $id;
+        if ($onlyBagId !== null && $id !== $onlyBagId) {
+            continue;
+        }
+        if (locationHasStock($id) || locationHasChildren($id)) {
+            continue;
+        }
+        $minifigs = $pdo->prepare('SELECT COUNT(*) FROM minifig_storage_items WHERE location_id = ?');
+        $minifigs->execute([$id]);
+        if ((int) $minifigs->fetchColumn() > 0) {
+            continue;
+        }
+        try {
+            deleteStorageLocation($id);
+            $removed++;
+        } catch (Throwable $e) {
+            // Still referenced somewhere (RESTRICT): the bag just stays.
+        }
+    }
+    return $removed;
 }

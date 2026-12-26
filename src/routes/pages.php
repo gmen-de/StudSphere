@@ -2804,6 +2804,11 @@ if (isset($_GET['page']) && $_GET['page'] === 'locations') {
             return;
           }
           zipPutawayModal.style.display = 'none';
+          if (res.bagRemoved) {
+            // The emptied bag was deleted: reload so the tree drops it.
+            window.location.reload();
+            return;
+          }
           refreshContent();
         })
         .catch(function() {
