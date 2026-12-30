@@ -5867,6 +5867,11 @@ if (isset($_GET['page']) && $_GET['page'] === 'my_minifigs_themes') {
 // just renders it as a table. Coverage line is independent of whether the
 // list itself is empty — even "nothing priced yet" is worth showing as
 // "0 of N", so it's computed before that branch.
+if (isset($_GET['page']) && $_GET['page'] === 'collection_stats') {
+    renderApp(t('nav_collection_stats'), renderCollectionStatsPage($pdo), $user, computeAppStats($pdo), [homeBreadcrumb(), ['label' => t('nav_collection_stats'), 'url' => null]]);
+    exit;
+}
+
 if (isset($_GET['page']) && $_GET['page'] === 'my_bricks_top100') {
     $topParts = getTopValuedOwnedParts($pdo, 100);
     $coverage = getBricklinkPartPriceCoverage($pdo);
