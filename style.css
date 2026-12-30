@@ -2819,6 +2819,21 @@ footer {
   width: 100%;
 }
 
+/* "Sammlungsanalyse" (collection_stats, src/collection_stats.php) — multi-column
+   tables like the Top-100 ones, so the 100%-width td default is overridden;
+   cells stay on one line instead of being squeezed into equal-width columns. */
+.collection-stats-table {
+  width: auto;
+  min-width: 50%;
+}
+
+.collection-stats-table th,
+.collection-stats-table td {
+  width: auto;
+  padding: 0.4rem 2rem 0.4rem 0;
+  white-space: nowrap;
+}
+
 /* owned_set_detail / owned_minifig_detail's sidebar specifically (not the
    catalog set_detail page, which keeps the spacing above) — row spacing
    tightened by 25% so the whole block has a realistic chance of fitting

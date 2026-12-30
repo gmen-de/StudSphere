@@ -139,7 +139,7 @@ function renderCollectionStatsPage(PDO $pdo): string
     }
 
     $table = function (array $head, array $rows, string $foot = ''): string {
-        $out = '<div class="set-detail-table-wrap"><table class="set-detail-table"><thead><tr>';
+        $out = '<div class="set-detail-table-wrap"><table class="set-detail-table collection-stats-table"><thead><tr>';
         foreach ($head as $h) {
             $out .= '<th>' . htmlspecialchars($h) . '</th>';
         }
